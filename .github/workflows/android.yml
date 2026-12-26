@@ -19,7 +19,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Android SDK location
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ls "$ANDROID_HOME/platforms" | tail -3
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -51,7 +55,7 @@ jobs:
           name: Tsuki FC 1.0.${{ github.run_number }}
           body: |
             Tsuki FC: Match Night - Android build.
-            arm64 / armeabi compatible WebView shell (no native libs), landscape, immersive.
+            WebView shell, landscape, immersive, arm64 compatible (no native libs).
             Built from commit ${{ github.sha }}.
           files: out/*.apk
           prerelease: false
