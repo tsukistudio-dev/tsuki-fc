@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#05080d">
+<title>Tsuki FC — Match Night</title>
+<style>
+  :root{
+    --home:#1f7bff;
+    --away:#e8434f;
+    --ink:#eaf2ff;
+    --panel:rgba(6,12,22,.62);
+    --edge:rgba(150,200,255,.22);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#05080d;color:var(--ink);
+    font-family:"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;user-select:none;touch-action:none}
+  #app{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%}
+
+  /* ---------- HUD ---------- */
+  #hud{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .5s ease}
+  #hud.on{opacity:1}
+
+  #scoreboard{
+    position:absolute;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+    display:flex;align-items:stretch;height:52px;border-radius:10px;overflow:hidden;
+    background:linear-gradient(180deg,rgba(12,20,34,.92),rgba(6,11,20,.92));
+    border:1px solid var(--edge);
+    box-shadow:0 10px 30px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.07);
+    backdrop-filter:blur(6px);
+  }
+  .sb-team{display:flex;align-items:center;gap:9px;padding:0 14px;min-width:132px}
+  .sb-team.away{justify-content:flex-end}
+  .sb-crest{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:12px;
+    letter-spacing:.5px;color:#fff;box-shadow:inset 0 0 0 2px rgba(255,255,255,.25), 0 2px 8px rgba(0,0,0,.5)}
+  .sb-crest.home{background:radial-gradient(circle at 35% 30%,#4aa3ff,#0b3f8f)}
+  .sb-crest.away{background:radial-gradient(circle at 35% 30%,#ff7a83,#8c1620)}
+  .sb-name{font-size:14px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;white-space:nowrap}
+  .sb-score{display:flex;align-items:center;padding:0 16px;font-size:24px;font-weight:800;letter-spacing:2px;
+    background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,0));border-left:1px solid var(--edge);
+    border-right:1px solid var(--edge);font-variant-numeric:tabular-nums}
+  .sb-clock{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 12px;min-width:64px}
+  #clock{font-size:15px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:1px}
+  #half{font-size:9px;letter-spacing:1.6px;opacity:.62;text-transform:uppercase;margin-top:1px}
+
+  /* radar */
+  #radarWrap{position:absolute;left:calc(14px + env(safe-area-inset-left));top:calc(74px + env(safe-area-inset-top));
+    width:168px;height:114px;border-radius:10px;overflow:hidden;background:rgba(4,10,18,.62);
+    border:1px solid var(--edge);box-shadow:0 8px 24px rgba(0,0,0,.45)}
+  #radar{width:100%;height:100%;display:block}
+
+  /* name plate */
+  #playerTag{display:none}
+  body.touch #playerTag{display:block;position:absolute;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);
+    font-size:10px;letter-spacing:1.8px;text-transform:uppercase;color:#dff2ff;
+    padding:3px 10px;border-radius:999px;background:rgba(8,20,34,.72);border:1px solid rgba(90,215,255,.45);
+    white-space:nowrap}
+
+  /* power bar */
+  #powerWrap{position:absolute;left:50%;bottom:calc(46px + env(safe-area-inset-bottom));transform:translateX(-50%);
+    width:190px;height:9px;border-radius:6px;background:rgba(8,14,24,.7);border:1px solid var(--edge);
+    overflow:hidden;opacity:0;transition:opacity .12s}
+  #powerWrap.on{opacity:1}
+  #power{height:100%;width:0%;border-radius:5px;background:linear-gradient(90deg,#3ddc84,#ffe14a 55%,#ff4a4a)}
+
+  /* banner */
+  #banner{position:absolute;left:0;right:0;top:34%;text-align:center;opacity:0;transform:scale(.86);
+    transition:opacity .25s ease, transform .25s cubic-bezier(.2,1.6,.4,1)}
+  #banner.on{opacity:1;transform:scale(1)}
+  #bannerMain{font-size:clamp(34px,9vw,96px);font-weight:900;letter-spacing:6px;text-transform:uppercase;
+    color:#fff;text-shadow:0 0 32px rgba(90,170,255,.75),0 8px 30px rgba(0,0,0,.85);line-height:1}
+  #bannerSub{font-size:clamp(10px,2.2vw,15px);letter-spacing:5px;text-transform:uppercase;color:#9fc4ff;
+    margin-top:8px;text-shadow:0 2px 12px #000}
+
+  /* controls */
+  #stickZone{position:absolute;left:0;bottom:0;width:46%;height:62%;pointer-events:auto}
+  body:not(.touch) #stickZone,body:not(.touch) #buttons{display:none}
+  #stickBase{position:absolute;width:132px;height:132px;border-radius:50%;
+    border:1.5px solid rgba(160,205,255,.45);background:radial-gradient(circle,rgba(16,32,56,.55),rgba(8,16,28,.3));
+    box-shadow:inset 0 0 24px rgba(80,150,255,.15);left:26px;bottom:calc(22px + env(safe-area-inset-bottom));
+    transform:translate(0,0);opacity:0;transition:opacity .18s;pointer-events:none}
+  #stickKnob{position:absolute;width:58px;height:58px;border-radius:50%;left:37px;top:37px;
+    background:radial-gradient(circle at 35% 30%,rgba(225,242,255,.98),rgba(64,132,235,.92));
+    box-shadow:0 6px 18px rgba(0,0,0,.5), inset 0 1px 2px rgba(255,255,255,.7);
+    border:1px solid rgba(220,240,255,.55)}
+  #buttons{position:absolute;right:calc(20px + env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom));
+    width:230px;height:190px;pointer-events:auto}
+  .btn{position:absolute;display:grid;place-items:center;border-radius:50%;font-weight:800;font-size:11px;
+    letter-spacing:1.2px;text-transform:uppercase;color:#eaf4ff;
+    background:radial-gradient(circle at 35% 28%,rgba(58,96,150,.75),rgba(10,20,34,.82));
+    border:1px solid rgba(160,205,255,.35);box-shadow:0 8px 20px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.15)}
+  .btn:active,.btn.down{transform:scale(.94);filter:brightness(1.35)}
+  #btnShoot{width:88px;height:88px;right:4px;bottom:6px;font-size:13px;
+    background:radial-gradient(circle at 35% 28%,rgba(255,110,110,.85),rgba(120,20,28,.9));
+    border-color:rgba(255,170,170,.45)}
+  #btnPass{width:66px;height:66px;right:98px;bottom:20px}
+  #btnSprint{width:60px;height:60px;right:20px;bottom:104px;font-size:10px}
+  #btnSwitch{width:56px;height:56px;right:96px;bottom:96px;font-size:10px}
+  #btnTackle{width:58px;height:58px;right:166px;bottom:86px;font-size:10px;
+    background:radial-gradient(circle at 35% 28%,rgba(120,200,255,.62),rgba(10,30,50,.86));
+    border-color:rgba(150,215,255,.45)}
+  #assistChip{position:absolute;right:calc(14px + env(safe-area-inset-right));
+    top:calc(58px + env(safe-area-inset-top));font-size:10px;letter-spacing:1.6px;
+    text-transform:uppercase;color:#dff2ff;padding:5px 12px;border-radius:999px;
+    background:rgba(8,20,34,.72);border:1px solid rgba(90,215,255,.45);pointer-events:auto}
+  #assistChip.manual{border-color:rgba(255,190,90,.7);color:#ffe6bb}
+  body:not(.touch) #assistChip{display:none}
+
+  /* start screen */
+  #start{position:fixed;inset:0;display:grid;place-items:center;z-index:20;
+    background:radial-gradient(circle at 50% 40%,rgba(10,26,48,.72),rgba(3,6,11,.96));
+    backdrop-filter:blur(3px);transition:opacity .45s ease}
+  #start.hide{opacity:0;pointer-events:none}
+  .startCard{text-align:center;padding:0 24px}
+  .logo{font-size:clamp(38px,9vw,76px);font-weight:900;letter-spacing:10px;line-height:.95;
+    background:linear-gradient(180deg,#ffffff,#8fc2ff 60%,#3f7fd8);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    filter:drop-shadow(0 8px 30px rgba(60,130,255,.45))}
+  .logoSub{margin-top:6px;font-size:clamp(10px,2.4vw,13px);letter-spacing:7px;text-transform:uppercase;color:#9dc0ee;opacity:.9}
+  #play{margin-top:34px;padding:16px 52px;font-size:15px;font-weight:800;letter-spacing:3px;text-transform:uppercase;
+    color:#04101f;border:none;border-radius:40px;cursor:pointer;
+    background:linear-gradient(180deg,#bfe0ff,#5fa8ff 55%,#2f7be0);
+    box-shadow:0 12px 34px rgba(40,120,255,.45), inset 0 1px 0 rgba(255,255,255,.8);
+    font-family:inherit}
+  #play:active{transform:translateY(1px) scale(.99)}
+  .hint{margin-top:22px;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#7f9dc4;line-height:2}
+  #loading{margin-top:18px;font-size:11px;letter-spacing:2px;color:#5f7ea6;height:14px}
+  .credit{position:fixed;left:0;right:0;bottom:14px;text-align:center;font-size:9px;letter-spacing:3px;
+    text-transform:uppercase;color:#3f5a7d}
+  @media (max-height:430px){
+    #scoreboard{height:42px}
+    .sb-score{font-size:19px;padding:0 12px}
+    .sb-name{font-size:11px}
+    .sb-crest{width:22px;height:22px;font-size:10px}
+    #radarWrap{width:132px;height:90px}
+    #btnShoot{width:74px;height:74px}
+    #btnPass{width:58px;height:58px;right:84px}
+    #btnSprint{width:54px;height:54px;bottom:88px}
+    #btnSwitch{width:50px;height:50px;right:84px;bottom:82px}
+    #btnTackle{width:52px;height:52px;right:146px;bottom:74px}
+    #stickBase{width:112px;height:112px}
+    #stickKnob{width:50px;height:50px;left:31px;top:31px}
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="hud">
+  <div id="scoreboard">
+    <div class="sb-team home">
+      <div class="sb-crest home">TSK</div>
+      <div class="sb-name">Tsuki FC</div>
+    </div>
+    <div class="sb-score"><span id="scoreH">0</span><span style="opacity:.45;margin:0 6px">–</span><span id="scoreA">0</span></div>
+    <div class="sb-clock"><div id="clock">00:00</div><div id="half">1st half</div></div>
+    <div class="sb-team away">
+      <div class="sb-name">Northgate</div>
+      <div class="sb-crest away">NGT</div>
+    </div>
+  </div>
+
+  <div id="radarWrap"><canvas id="radar" width="336" height="228"></canvas></div>
+
+  <div id="powerWrap"><div id="power"></div></div>
+  <div id="playerTag">—</div>
+  <div id="assistChip">Assist</div>
+
+  <div id="banner"><div id="bannerMain"></div><div id="bannerSub"></div></div>
+
+  <div id="stickZone"><div id="stickBase"><div id="stickKnob"></div></div></div>
+  <div id="buttons">
+    <div class="btn" id="btnShoot">Shoot</div>
+    <div class="btn" id="btnPass">Pass</div>
+    <div class="btn" id="btnSprint">Sprint</div>
+    <div class="btn" id="btnSwitch">Switch</div>
+    <div class="btn" id="btnTackle">Tackle</div>
+  </div>
+</div>
+
+<div id="start">
+  <div class="startCard">
+    <div class="logo">TSUKI FC</div>
+    <div class="logoSub">Match Night</div>
+    <button id="play">Kick off</button>
+    <div class="hint">Move with the stick &nbsp;·&nbsp; Hold Pass or Shoot for power &nbsp;·&nbsp; Hold Tackle to jockey<br>Keyboard: WASD / arrows · J pass (hold = power) · Space shoot · K press / tackle · Shift sprint · C switch · M assist</div>
+    <div id="loading">loading stadium…</div>
+  </div>
+  <div class="credit">Tsuki Studio</div>
+</div>
+
+<script>if('ontouchstart' in window||navigator.maxTouchPoints>0)document.body.classList.add('touch');</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
