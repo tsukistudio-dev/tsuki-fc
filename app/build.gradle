@@ -1,0 +1,41 @@
+apply plugin: 'com.android.application'
+
+def runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+
+android {
+    namespace 'dev.tsukistudio.tsukifc'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "dev.tsukistudio.tsukifc"
+        minSdk 24
+        targetSdk 34
+        versionCode runNumber
+        versionName "1.0.${runNumber}"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("../tsuki-release.jks")
+            storePassword "tsukifc2026"
+            keyAlias "tsukifc"
+            keyPassword "tsukifc2026"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+}
