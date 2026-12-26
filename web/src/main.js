@@ -949,7 +949,7 @@ function firstTouch(p) {
   const off = Math.abs(((incoming - facing + Math.PI * 3) % (Math.PI * 2)) - Math.PI) / Math.PI;
   const spd = Math.hypot(p.vel.x, p.vel.z);
   const chance = THREE.MathUtils.clamp(
-    ((inc - 8) / 30) * (1.35 - p.tech) + off * 0.16 + (spd > 5 ? 0.12 : 0), 0, 0.75);
+    (((inc - 8) / 30) * (1.35 - p.tech) + off * 0.16 + (spd > 5 ? 0.12 : 0)) * 0.55, 0, 0.45);
   if (Math.random() < chance) {
     // heavy touch: the ball runs away and he has to go and get it
     const a = facing + (Math.random() - 0.5) * 1.7;
@@ -1034,7 +1034,7 @@ function steerTo(p, tx, tz, targetSpeed, dt) {
   const maxTurn = rate * dt;
   const newA = curA + THREE.MathUtils.clamp(diff, -maxTurn, maxTurn);
   let ts = targetSpeed;
-  if (Math.abs(diff) > 1.15) ts *= 0.62;          // you have to slow down to turn
+  if (Math.abs(diff) > 1.15) ts *= 0.74;          // you have to slow down to turn
   const k = Math.min(1, p.accelRate * dt * (Math.abs(diff) > 1.15 ? 0.62 : 1));
   const ns = cur + (ts - cur) * k;
   p.vel.x = Math.sin(newA) * ns;
