@@ -473,7 +473,7 @@ function startMatch(cfg) {
   S.half = 1;
   S.phase = 'kickoff';
   S.paused = true;
-  S.stats = { shots: [0, 0], saves: [0, 0], tackles: [0, 0], poss: [0, 0], passes: [0, 0] };
+  S.stats = { shots: [0, 0], onTarget: [0, 0], saves: [0, 0], tackles: [0, 0], poss: [0, 0], passes: [0, 0] };
   S.possession = [0, 0];
   teamA.score = 0; teamB.score = 0;
   teamA.dir = 1; teamB.dir = -1;
@@ -498,6 +498,7 @@ function startMatch(cfg) {
 
 function scoreGoal(scorer, team) {
   team.score++;
+  S.stats.onTarget[team.side]++;
   lastScorer = scorer;
   S.phase = 'goal';
   S.goalTimer = 1.9;
@@ -572,14 +573,15 @@ function endMatch() {
   setTimeout(() => {
     if (S.phase !== 'full') return;
     const p = S.stats.poss;
-    const total = Math.max(1, p[0] + p[1]);
+    const total = p[0] + p[1];
+    const hPoss = total > 0.5 ? Math.round((p[0] / total) * 100) : 50;
     front.showFull({
       home: CFG.home.name, away: CFG.away.name,
       hs: teamA.score, as: teamB.score,
       stats: [
-        { label: 'Possession', h: `${Math.round((p[0] / total) * 100)}%`, a: `${Math.round((p[1] / total) * 100)}%` },
+        { label: 'Possession', h: `${hPoss}%`, a: `${100 - hPoss}%` },
         { label: 'Shots', h: S.stats.shots[0], a: S.stats.shots[1] },
-        { label: 'On target', h: S.stats.saves[1] + teamA.score, a: S.stats.saves[0] + teamB.score },
+        { label: 'On target', h: S.stats.onTarget[0], a: S.stats.onTarget[1] },
         { label: 'Saves', h: S.stats.saves[0], a: S.stats.saves[1] },
         { label: 'Tackles', h: S.stats.tackles[0], a: S.stats.tackles[1] }
       ]
@@ -1080,6 +1082,9 @@ function updateGK(p, dt) {
       ball.lastTouch = p;
     }
     S.stats.saves[p.team.side]++;
+    const atk = ball.lastTouch && ball.lastTouch.team !== p.team
+      ? ball.lastTouch.team.side : (p.team.side === 0 ? 1 : 0);
+    S.stats.onTarget[atk]++;
     Audio.save();
     p.dive = null;
   }
@@ -1529,7 +1534,8 @@ function tick(dt) {
   for (const t of teams) t.hasBall = !!(ball.owner && ball.owner.team === t);
 
   if (playing) {
-    if (ball.owner) S.stats.poss[ball.owner.team.side] += dt;
+    const possTeam = ball.lastTouch ? ball.lastTouch.team.side : (ball.owner ? ball.owner.team.side : -1);
+    if (possTeam >= 0) S.stats.poss[possTeam] += dt;
     updateControlled(dt);
     for (const t of teams) for (const p of t.players) updateAI(p, dt);
     for (const t of teams) for (const p of t.players) movePlayer(p, dt);

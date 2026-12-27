@@ -157,13 +157,17 @@ input[type=range]::-webkit-slider-thumb{
 
 /* ---------------- pause / full time ---------------- */
 #panelPause .card,#panelFull .card{width:min(560px,94vw)}
-.statGrid{display:grid;grid-template-columns:1fr auto 1fr;gap:6px 10px;align-items:center;font-size:11px;letter-spacing:.06em}
-.statGrid .v{font-variant-numeric:tabular-nums;font-weight:900;color:#fff;text-align:center;min-width:44px}
-.statGrid .l{font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:#7fa6d4;text-align:center;grid-column:1/-1}
+.statGrid{display:grid;grid-template-columns:1fr 140px 1fr;gap:7px 8px;align-items:center;font-size:12px;letter-spacing:.04em}
+.statGrid .h{text-align:right;font-weight:900;color:#dceaff;font-variant-numeric:tabular-nums}
+.statGrid .a{text-align:left;font-weight:900;color:#ffd0d4;font-variant-numeric:tabular-nums}
+.statGrid .lab2{text-align:center;font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:#7fa6d4}
+.statGrid .rule{grid-column:1/-1;height:1px;background:rgba(120,180,255,.12)}
 .bar{height:6px;border-radius:4px;background:rgba(255,255,255,.10);overflow:hidden;display:flex}
 .bar i{display:block;height:100%}
 .bar i.h{background:linear-gradient(90deg,#2f7be0,#6fb6ff)}
 .bar i.a{background:linear-gradient(90deg,#ff9aa2,#e8434f)}
+
+.card .actions{margin-top:clamp(10px,2vh,18px);padding-top:clamp(8px,1.4vh,12px);border-top:1px solid rgba(120,180,255,.12)}
 
 #fullScore{
   font-size:clamp(30px,6vh,54px);font-weight:900;letter-spacing:.08em;text-align:center;color:#fff;

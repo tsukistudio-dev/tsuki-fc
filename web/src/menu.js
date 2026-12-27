@@ -252,9 +252,7 @@ export function createFrontEnd(hooks = {}) {
     const g = el('statGrid');
     const rows = info.stats || [];
     g.innerHTML = rows.map((r) => `
-      <div style="text-align:right;font-weight:800;color:#dceaff">${r.h}</div>
-      <div class="v">${r.label}</div>
-      <div style="font-weight:800;color:#ffd0d4">${r.a}</div>`).join('');
+      <div class="h">${r.h}</div><div class="lab2">${r.label}</div><div class="a">${r.a}</div>`).join('');
     show('panelFull');
   }
 
