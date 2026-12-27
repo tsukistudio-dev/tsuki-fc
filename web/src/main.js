@@ -313,11 +313,12 @@ let lastScreen = { a: -1, b: -1, m: -1, h: -1 };
 function updateHUD() {
   el.scoreH.textContent = teamA.score;
   el.scoreA.textContent = teamB.score;
-  const m = Math.floor(S.clock / 60), s = Math.floor(S.clock % 60);
+  const shownClock = S.clock + (S.half === 2 ? MATCH_LENGTH : 0);
+  const m = Math.floor(shownClock / 60), s = Math.floor(S.clock % 60);
   el.clock.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   el.half.textContent = S.half === 1 ? '1st half' : '2nd half';
   el.tag.textContent = controlled ? `you \u00b7 ${controlled.name}` : '';
-  const mm = Math.floor(S.clock / 60);
+  const mm = Math.floor(shownClock / 60);
   if (mm !== lastScreen.m || teamA.score !== lastScreen.a || teamB.score !== lastScreen.b || S.half !== lastScreen.h) {
     lastScreen = { a: teamA.score, b: teamB.score, m: mm, h: S.half };
     stadium.setScore(teamA.score, teamB.score, mm, S.half);
@@ -610,6 +611,7 @@ function canPickup(p) {
 
 function giveBall(p) {
   if (ball.owner === p) return;
+  if (ball.owner && ball.owner.team !== p.team) S.stats.tackles[p.team.side]++;
   S.possessionLock = 0.4;
   ball.owner = p;
   ball.lastTouch = p;
@@ -913,9 +915,9 @@ function aiShoot(p) {
   const dist = Math.abs(goalX - p.pos.x);
   // aim at the far corner more often than straight at the keeper
   const side = Math.sign(p.pos.z) || (Math.random() < 0.5 ? -1 : 1);
-  const aimZ = THREE.MathUtils.clamp(side * (1.9 + Math.random() * 1.5), -3.4, 3.4);
+  const aimZ = THREE.MathUtils.clamp(side * (1.9 + Math.random() * 1.5) + (Math.random() - 0.5) * 2.6, -2.9, 2.9);
   const dir = new THREE.Vector3(goalX - p.pos.x, 0, aimZ - p.pos.z).normalize();
-  const speed = 29 + Math.random() * 9 - Math.min(6, dist * 0.06);
+  const speed = 26 + Math.random() * 7 - Math.min(6, dist * 0.06);
   releaseBall(p, dir.multiplyScalar(speed), 0.8 + Math.random() * 1.6);
   p.kick = 1;
   p.shootTimer = 1.0;
@@ -945,8 +947,8 @@ function updateAI(p, dt) {
     p.think = (p.think || 0) - dt;
     if (p.think <= 0) {
       p.think = D.aiReaction * (0.7 + Math.random() * 0.8);
-      const inRange = distGoal < 27 && Math.abs(p.pos.z) < 20;
-      const shootUrge = inRange ? 0.45 + (1 - distGoal / 27) * 0.45 + (pressure < 2.5 ? 0.15 : 0) : 0;
+      const inRange = distGoal < 20 && Math.abs(p.pos.z) < 17;
+      const shootUrge = inRange ? 0.16 + (1 - distGoal / 22) * 0.34 + (pressure < 2.2 ? 0.10 : 0) : 0;
       if (p.shootTimer <= 0 && inRange && Math.random() < shootUrge) { aiShoot(p); return; }
       if (p.passTimer <= 0 && (pressure < 4.5 || Math.random() < 0.22)) {
         const mate = bestPassTarget(p);
@@ -1015,10 +1017,10 @@ function updateGK(p, dt) {
   const ballDist = Math.abs(ball.pos.x - ownGoalX);
   const aggression = THREE.MathUtils.clamp(1 - ballDist / 26, 0, 1);
   let targetX = ownGoalX + dirSign * (0.9 + aggression * 2.8);
-  let targetZ = THREE.MathUtils.clamp(ball.pos.z * 0.34, -2.9, 2.9);
+  let targetZ = THREE.MathUtils.clamp(ball.pos.z * 0.44, -3.2, 3.2);
 
   const towardGoal = (ball.vel.x * dirSign) < -6;
-  if (towardGoal && !p.wasToward) { p.reactTimer = 0.11; p.readErr = (Math.random() - 0.5) * 2.2; }
+  if (towardGoal && !p.wasToward) { p.reactTimer = 0.07; p.readErr = (Math.random() - 0.5) * 1.6; }
   p.wasToward = towardGoal;
   p.reactTimer = Math.max(0, (p.reactTimer || 0) - dt);
   let interceptT = 99, zPred = 0;
@@ -1062,13 +1064,13 @@ function updateGK(p, dt) {
   if (tHit < -0.05 || tHit > 0.45) return;
   const zHit = ball.pos.z + ball.vel.z * tHit;
   const yHit = ball.pos.y + ball.vel.y * tHit - 0.5 * 15.5 * tHit * tHit;
-  const reachZ = p.dive ? 0.84 : 0.62;
-  const reachY = p.dive ? 1.75 : 2.5;
+  const reachZ = p.dive ? 1.15 : 0.86;
+  const reachY = p.dive ? 1.95 : 2.6;
   const headingIn = ball.vel.x * dirSign < -1;
   if (!headingIn) return;
 
   if (Math.abs(zHit - p.pos.z) < reachZ && yHit > -0.1 && yHit < reachY) {
-    const catchIt = Math.random() < 0.38;
+    const catchIt = Math.random() < 0.56;
     const side = Math.sign(zHit - p.pos.z) || 1;
     if (catchIt) {
       ball.vel.set(0, 0, 0);
@@ -1162,23 +1164,38 @@ function handlePickups(dt) {
     p.tackleCd = Math.max(0, (p.tackleCd || 0) - dt);
     p.shootTimer = Math.max(0, p.shootTimer - dt);
     p.touchTimer = Math.max(0, p.touchTimer - dt);
+    p.recover = Math.max(0, (p.recover || 0) - dt);
+    p.runTimer = Math.max(0, (p.runTimer || 0) - dt);
   }
   S.possessionLock = Math.max(0, S.possessionLock - dt);
   if (ball.owner) {
-    // tackling: an opponent close to the ball can nick it
-    const opp = ball.owner.team === teamA ? teamB : teamA;
+    // defending: a man who gets tight and faces the carrier can win it back
+    const carrier = ball.owner;
+    const opp = carrier.team === teamA ? teamB : teamA;
     for (const d of opp.players) {
       if (d.isGK) continue;
-      if (d.tackleCd > 0) continue;
-      const dd = Math.hypot(d.pos.x - ball.pos.x, d.pos.z - ball.pos.z);
-      const faceOk = ((ball.pos.x - d.pos.x) * d.facing.x + (ball.pos.z - d.pos.z) * d.facing.z) > 0.1;
-      if (dd < 0.55 && faceOk && S.possessionLock <= 0 && Math.random() < dt * 0.42) {
+      if (d.tackleCd > 0 || d.recover > 0) continue;
+      const dx = carrier.pos.x - d.pos.x, dz = carrier.pos.z - d.pos.z;
+      const dd = Math.hypot(dx, dz) || 1;
+      if (dd > 1.35) continue;
+      const faceOk = (dx * d.facing.x + dz * d.facing.z) / dd > 0.35;
+      if (!faceOk || S.possessionLock > 0) continue;
+      // he commits: the closer he is and the better the level, the likelier he wins it
+      const commit = CFG.diff.aiTackle * (0.55 - dd * 0.12) * (0.7 + d.mass * 0.5);
+      if (Math.random() < commit * dt * 3.2) {
         ball.owner = d;
         ball.lastTouch = d;
         d.touchTimer = 0.2;
-        d.tackleCd = 1.2;
-        S.possessionLock = 0.65;
+        d.tackleCd = 1.1;
+        carrier.recover = 0.35;
+        S.possessionLock = 0.55;
+        S.stats.tackles[d.team.side]++;
+        Audio.tackle();
         break;
+      } else if (Math.random() < dt * 0.9) {
+        // mistimed: he is beaten and out of the picture for a moment
+        d.recover = 0.35;
+        d.tackleCd = 0.9;
       }
     }
     return;
@@ -1489,7 +1506,7 @@ function tick(dt) {
     if (S.clock >= MATCH_LENGTH) {
       if (S.half === 1) {
         S.half = 2;
-        S.clock = MATCH_LENGTH;
+        S.clock = 0;
         endHalf();
       } else {
         endMatch();
@@ -1499,7 +1516,7 @@ function tick(dt) {
     S.restartTimer -= dt;
     if (S.restartTimer <= 0) {
       S.phase = 'kickoff';
-      S.clock = MATCH_LENGTH;
+      S.clock = 0;
       S.restartTimer = 1.4;
       S.restartInfo = { team: 1, type: 'kickoff' };
       // switch ends
@@ -1691,7 +1708,7 @@ window.__game = {
   forceGoal: () => { ball.pos.set(teamA.dir * (PITCH_HALF_L + 0.5), 1, 0); },
   step: (secs) => { const n = Math.round(secs * 60); for (let i = 0; i < n; i++) tick(1 / 60); },
   debug: {
-    giveBall, releaseBall, playReplay,
+    giveBall, releaseBall, playReplay, endReplay,
     setControlled(p) { controlled = p; },
     setPhase(ph) { S.phase = ph; S.restartTimer = 0; },
     playerOf(teamIdx, role) { return teams[teamIdx].players.find((q) => q.role === role && !q.isGK); },
