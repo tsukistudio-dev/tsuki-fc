@@ -35,6 +35,12 @@ const stadium = createStadium(scene, { mobile: MOBILE, assets: ASSETS });
 // Set by the front-end before every match: clubs, half length, difficulty.
 let CFG = { home: TEAMS[0], away: TEAMS[1], minutes: 5, diff: DIFFICULTY[1] };
 
+// The level you pick describes the opposition. Your own AI team-mates always
+// play at the professional baseline, so a higher level really does make the
+// other side harder instead of lifting both teams together.
+const BASE_DIFF = DIFFICULTY[1];
+function diffFor(team) { return team === teamA ? BASE_DIFF : CFG.diff; }
+
 function kitOf(def) {
   return {
     primary: def.primary, secondary: def.secondary, pattern: def.pattern,
@@ -937,7 +943,7 @@ function updateAI(p, dt) {
 
   if (ball.owner === p) {
     // ---------------- on the ball ----------------
-    const D = CFG.diff;
+    const D = diffFor(t);
     const goalX = dir * PITCH_HALF_L;
     const distGoal = Math.abs(goalX - p.pos.x);
     const nearestOpp = nearestPlayer(oppTeam, p.pos);
@@ -1002,7 +1008,7 @@ function updateAI(p, dt) {
   const d = to.length();
   if (d > 0.35) {
     to.normalize();
-    const sp = p.speed * speedMul * CFG.diff.aiSpeed * (d > 5 ? 1 : Math.max(0.35, d / 5));
+    const sp = p.speed * speedMul * diffFor(p.team).aiSpeed * (d > 5 ? 1 : Math.max(0.35, d / 5));
     steerTo(p, to.x, to.z, sp, dt);
     p.facing.set(to.x, 0, to.z).normalize();
   } else {
@@ -1181,7 +1187,7 @@ function handlePickups(dt) {
       const faceOk = (dx * d.facing.x + dz * d.facing.z) / dd > 0.35;
       if (!faceOk || S.possessionLock > 0) continue;
       // he commits: the closer he is and the better the level, the likelier he wins it
-      const commit = CFG.diff.aiTackle * (0.55 - dd * 0.12) * (0.7 + d.mass * 0.5);
+      const commit = diffFor(d.team).aiTackle * (0.55 - dd * 0.12) * (0.7 + d.mass * 0.5);
       if (Math.random() < commit * dt * 3.2) {
         ball.owner = d;
         ball.lastTouch = d;
