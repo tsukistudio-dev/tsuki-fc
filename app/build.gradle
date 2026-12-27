@@ -2,6 +2,15 @@ apply plugin: 'com.android.application'
 
 def runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
 
+// Signing material never lives in the repo. CI decodes the keystore from a
+// repository secret into the runner's temp directory and passes its path and
+// passwords in through these environment variables.
+def keystorePath = System.getenv("TSUKI_KEYSTORE") ?: ""
+def keystorePass = System.getenv("TSUKI_KEYSTORE_PASSWORD") ?: ""
+def keyAliasName = System.getenv("TSUKI_KEY_ALIAS") ?: ""
+def keyPass = System.getenv("TSUKI_KEY_PASSWORD") ?: ""
+def signingReady = keystorePath && keystorePass && keyAliasName && keyPass
+
 android {
     namespace 'dev.tsukistudio.tsukifc'
     compileSdk 34
@@ -16,10 +25,12 @@ android {
 
     signingConfigs {
         release {
-            storeFile file("../tsuki-release.jks")
-            storePassword "tsukifc2026"
-            keyAlias "tsukifc"
-            keyPassword "tsukifc2026"
+            if (signingReady) {
+                storeFile file(keystorePath)
+                storePassword keystorePass
+                keyAlias keyAliasName
+                keyPassword keyPass
+            }
         }
     }
 
@@ -33,6 +44,16 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// A release build without signing material would silently produce an unsigned
+// APK that nobody can install over the previous one, so stop instead.
+gradle.taskGraph.whenReady { graph ->
+    def buildingRelease = graph.allTasks.any { it.name.toLowerCase().contains("release") }
+    if (buildingRelease && !signingReady) {
+        throw new GradleException(
+            "Release signing is not configured. Set TSUKI_KEYSTORE, TSUKI_KEYSTORE_PASSWORD, TSUKI_KEY_ALIAS and TSUKI_KEY_PASSWORD.")
     }
 }
 
