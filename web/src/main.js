@@ -2,6 +2,10 @@ import * as THREE from '../vendor/three.module.js';
 import { createStadium, PITCH, PITCH_HALF_L, PITCH_HALF_W, makeBallTexture } from './stadium.js';
 import { createPlayerModel, animatePlayer } from './player.js';
 import { loadAssets } from './assets.js';
+import { Audio } from './audio.js';
+import { ReplayBuffer } from './replay.js';
+import { createFrontEnd } from './menu.js';
+import { TEAMS, FORMATION, DIFFICULTY, HALF_LENGTHS, teamById } from './teams.js';
 
 const params = new URLSearchParams(location.search);
 const AUTO = params.get('auto') === '1';
@@ -27,35 +31,17 @@ const ASSETS = await loadAssets();
 const stadium = createStadium(scene, { mobile: MOBILE, assets: ASSETS });
 
 /* ------------------------------------------------------------------- kits -- */
-const KITS = {
-  home: {
-    primary: '#1f7bff', secondary: '#eaf4ff', pattern: 'stripes',
-    shorts: '#0b2b57', sock: '#1f7bff', gkPrimary: '#22e08a', gkSecondary: '#08251a'
-  },
-  away: {
-    primary: '#e23a46', secondary: '#12161f', pattern: 'sash',
-    shorts: '#12161f', sock: '#e23a46', gkPrimary: '#ffd34d', gkSecondary: '#3a2a00'
-  }
-};
+/* -------------------------------------------------------------- match config -- */
+// Set by the front-end before every match: clubs, half length, difficulty.
+let CFG = { home: TEAMS[0], away: TEAMS[1], minutes: 5, diff: DIFFICULTY[1] };
 
-const NAMES_HOME = ['R. HASSAN', 'A. FATHY', 'M. SALEM', 'K. IBRAHIM', 'Y. NABIL', 'T. OMAR',
-  'S. ADEL', 'H. ZAKI', 'D. RASHAD', 'A. KAMAL', 'F. MOUSSA'];
-const NAMES_AWAY = ['J. BROWN', 'L. FOSTER', 'C. HALE', 'R. WARD', 'N. PRICE', 'E. BLAKE',
-  'P. TURNER', 'G. REID', 'O. MARSH', 'S. QUINN', 'B. LOWE'];
-
-const FORMATION = [
-  { role: 'GK', x: -48.5, z: 0 },
-  { role: 'LB', x: -31, z: -22 },
-  { role: 'CB', x: -35, z: -8 },
-  { role: 'CB', x: -35, z: 8 },
-  { role: 'RB', x: -31, z: 22 },
-  { role: 'CM', x: -14, z: -16 },
-  { role: 'CM', x: -17, z: 0 },
-  { role: 'CM', x: -14, z: 16 },
-  { role: 'LW', x: 7, z: -25 },
-  { role: 'ST', x: 14, z: 0 },
-  { role: 'RW', x: 7, z: 25 }
-];
+function kitOf(def) {
+  return {
+    primary: def.primary, secondary: def.secondary, pattern: def.pattern,
+    shorts: def.shorts, sock: def.sock,
+    gkPrimary: def.gkPrimary, gkSecondary: def.gkSecondary
+  };
+}
 
 /* --------------------------------------------------------- player attributes -- */
 // PES 2013 "Player ID": every player runs, turns, strikes and controls the ball
@@ -76,9 +62,9 @@ function attrRng(seed) {
 }
 
 /* ------------------------------------------------------------------ teams -- */
-function makeTeam(side, kit, names, isUser) {
+function makeTeam(side, def, isUser) {
   return {
-    side, kit, names, isUser,
+    side, def, kit: kitOf(def), names: def.names, isUser,
     dir: side === 0 ? 1 : -1,       // attacking direction on x
     players: [],
     score: 0,
@@ -86,9 +72,7 @@ function makeTeam(side, kit, names, isUser) {
   };
 }
 
-const teamA = makeTeam(0, KITS.home, NAMES_HOME, true);
-const teamB = makeTeam(1, KITS.away, NAMES_AWAY, false);
-const teams = [teamA, teamB];
+let teamA = null, teamB = null, teams = [];
 
 function buildTeam(team) {
   FORMATION.forEach((f, i) => {
@@ -100,7 +84,7 @@ function buildTeam(team) {
       pace: base.pace + j(), accel: base.accel + j(), tech: base.tech + j(),
       power: base.power + j(), mass: base.mass + j(), gait: base.gait
     };
-    const model = createPlayerModel(team.kit, { gk: isGK, number: i + 1, kitTexture: team === teamA ? ASSETS.kitHome : ASSETS.kitAway });
+    const model = createPlayerModel(team.kit, { gk: isGK, number: i + 1 });
     model.root.scale.setScalar(1.12);
     scene.add(model.root);
     const p = {
@@ -121,13 +105,26 @@ function buildTeam(team) {
       model,
       kick: 0, dive: null, celebrate: 0,
       cooldown: 0, touchTimer: 0, passTimer: 0, shootTimer: 0, tackleCd: 0,
-      recover: 0, lunge: 0, stamina: 1
+      recover: 0, lunge: 0, stamina: 1,
+      runTimer: 0, runTarget: null, jockey: 0, feint: 0, lastInput: null
     };
     team.players.push(p);
   });
 }
-buildTeam(teamA);
-buildTeam(teamB);
+
+// (re)build both sides for a new match
+function setupMatch(cfg) {
+  CFG = cfg;
+  for (const t of teams) for (const p of t.players) scene.remove(p.model.root);
+  teamA = makeTeam(0, cfg.home, true);
+  teamB = makeTeam(1, cfg.away, false);
+  teams = [teamA, teamB];
+  buildTeam(teamA);
+  buildTeam(teamB);
+  replayPlayers = teamA.players.concat(teamB.players);
+}
+let replayPlayers = [];
+setupMatch(CFG);
 
 /* ------------------------------------------------------------------- ball -- */
 const ball = {
@@ -161,8 +158,8 @@ const S = {
   stats: { shots: 0, saves: 0 },
   possessionLock: 0
 };
-const MATCH_LENGTH = 45 * 60;     // per half in match seconds
-const CLOCK_RATE = 15;            // match seconds per real second
+const MATCH_LENGTH = 45 * 60;     // match seconds per half
+let CLOCK_RATE = 9;               // match seconds per real second (set from half length)
 
 let controlled = null;
 let input = { x: 0, y: 0, sprint: false, shootHeld: false, charge: 0,
@@ -236,7 +233,7 @@ const nextCursor = makeCursor(0xffffff, 0.5, false);
 let switchFlash = 0;
 
 function updateCursors(dt) {
-  if (!controlled) { cursor.g.visible = false; nextCursor.g.visible = false; return; }
+  if (replayMode || !controlled) { cursor.g.visible = false; nextCursor.g.visible = false; return; }
   cursor.g.visible = true;
   cursor.g.position.set(controlled.pos.x, 0, controlled.pos.z);
   cursor.setName(`${controlled.name}`);
@@ -284,11 +281,24 @@ const el = {
   powerWrap: document.getElementById('powerWrap'),
   tag: document.getElementById('playerTag'),
   radar: document.getElementById('radar'),
-  start: document.getElementById('start'),
-  play: document.getElementById('play'),
-  loading: document.getElementById('loading')
+  pauseBtn: document.getElementById('pauseBtn'),
+  replayTag: document.getElementById('replayTag'),
+  toast: document.getElementById('toast'),
+  hintBar: document.getElementById('hintBar')
 };
 const radarCtx = el.radar.getContext('2d');
+
+let toastTimer = null;
+function toast(msg, ms = 1600) {
+  if (!el.toast) return;
+  el.toast.textContent = msg;
+  el.toast.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.toast.classList.remove('on'), ms);
+}
+
+const replay = new ReplayBuffer({ seconds: 10, hz: 30, players: 22 });
+let replayMode = null;
 
 let bannerTimeout = null;
 function showBanner(main, sub, ms = 2200) {
@@ -349,6 +359,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === ' ' && !input.shootHeld) { input.shootHeld = true; input.charge = 0; }
   if (k === 'j' && !input.passHeld) { input.passHeld = true; input.passCharge = 0; }
   if (k === 'k') { input.pressHeld = true; doTackle(); }
+  if (k === 'shift') tapSprint();
   if (k === 'm') toggleAssist();
   if (k === 'c') switchPlayer();
 });
@@ -422,7 +433,7 @@ bindButton('btnTackle', () => { input.pressHeld = true; doTackle(); }, () => { i
 bindButton('assistChip', () => toggleAssist());
 bindButton('btnShoot', () => { input.shootHeld = true; input.charge = 0; },
   () => { if (input.shootHeld) doShoot(); });
-bindButton('btnSprint', () => { input.sprintTouch = true; }, () => { input.sprintTouch = false; });
+bindButton('btnSprint', () => { input.sprintTouch = true; tapSprint(); }, () => { input.sprintTouch = false; });
 bindButton('btnSwitch', () => switchPlayer());
 
 /* -------------------------------------------------------------- match flow -- */
@@ -449,55 +460,131 @@ function kickoff(teamIdx) {
   if (st) { st.pos.set(-t.dir * 1.2, 0, 0.4); }
   const support = t.players.find((p) => p.role === 'CM');
   if (support) support.pos.set(-t.dir * 2.6, 0, -1.6);
-  showBanner(S.half === 1 ? 'KICK OFF' : 'SECOND HALF', 'Tsuki FC vs Northgate', 1500);
+  if (S.half === 1 && S.clock < 1) {
+    showBanner('KICK OFF', `${CFG.home.name} v ${CFG.away.name}`, 1500);
+  }
+  Audio.whistle('short');
 }
 
-function startMatch() {
-  S.phase = 'kickoff';
+function startMatch(cfg) {
+  if (cfg) setupMatch(cfg);
+  CLOCK_RATE = 45 / Math.max(1, CFG.minutes);
   S.clock = 0;
   S.half = 1;
-  S.paused = false;
+  S.phase = 'kickoff';
+  S.paused = true;
+  S.stats = { shots: [0, 0], saves: [0, 0], tackles: [0, 0], poss: [0, 0], passes: [0, 0] };
+  S.possession = [0, 0];
   teamA.score = 0; teamB.score = 0;
   teamA.dir = 1; teamB.dir = -1;
-  for (const t of teams) for (const p of t.players) {
-    p.home.x = Math.abs(p.home.x) * Math.sign(p.home.x || 1);
-  }
+  for (const t of teams) for (const p of t.players) p.home.x = Math.abs(p.home.x);
+  replay.reset();
+  replayMode = null;
+  controlled = null;
   kickoff(0);
-  el.start.classList.add('hide');
   el.hud.classList.add('on');
+  document.body.classList.remove('cine');
+  el.hintBar.textContent = 'Hold pass / shoot for power · hold tackle to jockey · sprint + pass = one-two';
+  el.hintBar.classList.add('on');
   updateHUD();
+  Audio.resume();
+  Audio.startCrowd();
+  front.showLineup(CFG.home, CFG.away, () => {
+    S.paused = false;
+    Audio.whistle('long');
+    setTimeout(() => el.hintBar.classList.remove('on'), 3200);
+  });
 }
 
 function scoreGoal(scorer, team) {
   team.score++;
   lastScorer = scorer;
   S.phase = 'goal';
-  S.goalTimer = 3.4;
-  goalCamTimer = 3.4;
+  S.goalTimer = 1.9;
+  goalCamTimer = 1.9;
   goalCamTarget.set(team.dir * PITCH_HALF_L, 1.4, 0);
   showBanner('GOAL!', scorer ? scorer.name : '', 3200);
+  Audio.goal();
+  if (scorer) {
+    scorer.celebrate = 2.8;
+    for (const m of team.players) {
+      if (m !== scorer && !m.isGK && Math.random() < 0.65) m.celebrate = 1.4 + Math.random();
+    }
+  }
   updateHUD();
+}
+
+/* ------------------------------------------------------------------ replay -- */
+function playReplay(frames, speed, onDone) {
+  if (!frames || frames.length < 8) { onDone && onDone(); return; }
+  replayMode = { frames, t: 0, speed, onDone, dur: frames.length / replay.hz };
+  el.replayTag.classList.add('on');
+  document.body.classList.add('cine');
+  S.paused = true;
+  Audio.tense();
+}
+
+function endReplay() {
+  const done = replayMode && replayMode.onDone;
+  replayMode = null;
+  el.replayTag.classList.remove('on');
+  document.body.classList.remove('cine');
+  S.paused = false;
+  if (done) done();
+}
+
+function updateReplay(dt) {
+  const rm = replayMode;
+  rm.t += dt * rm.speed;
+  const idx = rm.t * replay.hz;
+  if (idx >= rm.frames.length - 1) { endReplay(); return; }
+  const snap = ReplayBuffer.sample(rm.frames, idx);
+  ball.pos.set(snap[0], snap[1], snap[2]);
+  ball.mesh.position.copy(ball.pos);
+  ball.mesh.rotation.y += dt * 3;
+  for (let i = 0; i < replayPlayers.length; i++) {
+    const p = replayPlayers[i];
+    const f = ReplayBuffer.playerFrame(snap, i);
+    p.pos.set(f.x, 0, f.z);
+    p.facing.set(Math.sin(f.facing), 0, Math.cos(f.facing));
+    p.model.root.position.set(f.x, 0, f.z);
+    p.model.root.rotation.y = f.facing;
+    animatePlayer(p.model, {
+      speed: f.speed, kick: f.kick,
+      dive: f.dive > 0.01 ? { dir: 1, t: f.dive } : null,
+      celebrate: 0, gait: p.gait
+    }, dt);
+  }
 }
 
 function endHalf() {
   S.phase = 'half';
   S.restartTimer = 3.0;
+  Audio.whistle('double');
   showBanner('HALF TIME', `${teamA.score} – ${teamB.score}`, 3000);
 }
 
 function endMatch() {
   S.phase = 'full';
-  showBanner('FULL TIME', `${teamA.score} – ${teamB.score}  ·  tap to play again`, 6000);
+  S.paused = true;
+  Audio.whistle('full');
+  showBanner('FULL TIME', `${teamA.score} – ${teamB.score}`, 2400);
   setTimeout(() => {
-    if (S.phase === 'full') {
-      document.addEventListener('pointerdown', restartOnce, { once: true });
-    }
-  }, 1200);
-}
-function restartOnce() {
-  if (S.phase !== 'full') return;
-  S.paused = false;
-  startMatch();
+    if (S.phase !== 'full') return;
+    const p = S.stats.poss;
+    const total = Math.max(1, p[0] + p[1]);
+    front.showFull({
+      home: CFG.home.name, away: CFG.away.name,
+      hs: teamA.score, as: teamB.score,
+      stats: [
+        { label: 'Possession', h: `${Math.round((p[0] / total) * 100)}%`, a: `${Math.round((p[1] / total) * 100)}%` },
+        { label: 'Shots', h: S.stats.shots[0], a: S.stats.shots[1] },
+        { label: 'On target', h: S.stats.saves[1] + teamA.score, a: S.stats.saves[0] + teamB.score },
+        { label: 'Saves', h: S.stats.saves[0], a: S.stats.saves[1] },
+        { label: 'Tackles', h: S.stats.tackles[0], a: S.stats.tackles[1] }
+      ]
+    });
+  }, 1600);
 }
 
 /* --------------------------------------------------------------- mechanics -- */
@@ -612,7 +699,51 @@ function doPass() {
     }
     if (score > bestScore) { bestScore = score; best = mate; }
   }
-  if (best) passTo(p, best, power);
+  if (best) {
+    passTo(p, best, power);
+    Audio.kick(0.35 + power * 0.35);
+    S.stats.passes[p.team.side]++;
+    // Sprint + pass: the receiver lays it straight back into your run.
+    if (input.sprint && !p.isGK) startOneTwo(p, best);
+  }
+}
+
+/* --------------------------------------------------------------- one-two --- */
+// A proper PES one-two: the man you passed to returns it first time into the
+// space you are running into, so the ball comes back to you on the move.
+function startOneTwo(passer, receiver) {
+  receiver.oneTwo = { back: passer, timer: 1.9 };
+  passer.runTimer = 1.9;
+  passer.runTarget = new THREE.Vector3(
+    passer.pos.x + passer.team.dir * 13,
+    0,
+    passer.pos.z * 0.55 + (receiver.pos.z - passer.pos.z) * 0.25
+  );
+  toast('One-two');
+}
+
+function tryOneTwo(p) {
+  const ot = p.oneTwo;
+  if (!ot) return false;
+  p.oneTwo = null;
+  const passer = ot.back;
+  if (!passer || ot.timer <= 0) return false;
+  const lead = 0.34;
+  const dest = new THREE.Vector3(
+    passer.pos.x + passer.vel.x * lead + passer.team.dir * 2.6,
+    0,
+    passer.pos.z + passer.vel.z * lead
+  );
+  const dir = dest.sub(p.pos); dir.y = 0;
+  const dist = dir.length();
+  if (dist < 2) return false;
+  dir.normalize();
+  releaseBall(p, dir.multiplyScalar(THREE.MathUtils.clamp(11 + dist * 0.55, 12, 24)), dist > 18 ? 1.6 : 0.35);
+  p.kick = 1;
+  p.passTimer = 0.3;
+  passer.runTimer = Math.max(passer.runTimer, 1.4);
+  Audio.kick(0.4);
+  return true;
 }
 
 function doShoot() {
@@ -654,6 +785,9 @@ function doShoot() {
   p.kick = 1;
   p.shootTimer = 0.6;
   input.charge = 0;
+  S.stats.shots[p.team.side]++;
+  Audio.kick(0.55 + power * 0.45);
+  Audio.tense();
 }
 
 function doTackle() {
@@ -661,24 +795,34 @@ function doTackle() {
   const p = controlled;
   if (ball.owner === p) return;
   if (p.recover > 0 || p.tackleCd > 0) return;
-  p.tackleCd = 0.85;
+  p.tackleCd = 0.8;
   const carrier = ball.owner;
   const dx = (carrier ? carrier.pos.x : ball.pos.x) - p.pos.x;
   const dz = (carrier ? carrier.pos.z : ball.pos.z) - p.pos.z;
   const d = Math.hypot(dx, dz) || 1;
   p.vel.x += (dx / d) * 1.9;
   p.vel.z += (dz / d) * 1.9;
-  if (d > 2.3) { p.recover = 0.42; return; }
+  if (d > 2.2) { p.recover = 0.34; return; }
   if (carrier && carrier.team === p.team) return;
   const spd = Math.hypot(p.vel.x, p.vel.z);
-  const chance = THREE.MathUtils.clamp(0.86 - d * 0.17 - spd * 0.035, 0.12, 0.88);
+  // Timing matters: the best moment to stick a foot in is just after his touch.
+  const touchWindow = carrier ? THREE.MathUtils.clamp(1 - carrier.touchTimer * 3, 0, 1) : 1;
+  const facing = carrier
+    ? (dx * p.facing.x + dz * p.facing.z) / d
+    : 1;
+  const chance = THREE.MathUtils.clamp(
+    0.30 + touchWindow * 0.24 + facing * 0.12 + p.mass * 0.16 - d * 0.10 - spd * 0.022
+    - (carrier ? carrier.tech * 0.10 : 0), 0.10, 0.80);
   if (Math.random() < chance) {
-    ball.owner = p; ball.lastTouch = p; p.touchTimer = 0.2; p.tackleCd = 0.5;
-    if (carrier) { carrier.recover = 0.3; carrier.touchTimer = 0.2; }
+    ball.owner = p; ball.lastTouch = p; p.touchTimer = 0.2; p.tackleCd = 0.45;
+    if (carrier) { carrier.recover = 0.42; carrier.touchTimer = 0.2; }
     S.possessionLock = 0.3;
+    S.stats.tackles[p.team.side]++;
     switchFlash = 1;
+    Audio.tackle();
   } else {
-    p.recover = 0.5;
+    p.recover = 0.45;
+    Audio.tackle();
   }
 }
 
@@ -686,6 +830,29 @@ function switchPlayer() {
   if (S.phase !== 'play') return;
   const best = nextSwitchTarget();
   if (best) { controlled = best; switchFlash = 1; }
+}
+
+/* ------------------------------------------------------- skill moves ----- */
+let lastSprintTap = 0;
+function tapSprint() {
+  const now = performance.now() / 1000;
+  if (now - lastSprintTap < 0.36) {
+    lastSprintTap = 0;
+    if (S.phase === 'play' && controlled && ball.owner === controlled) knockOn();
+    return;
+  }
+  lastSprintTap = now;
+}
+
+// Double-tap sprint: knock the ball past the man and go and get it.
+function knockOn() {
+  const p = controlled;
+  const dir = new THREE.Vector3(p.facing.x, 0, p.facing.z).normalize();
+  releaseBall(p, dir.multiplyScalar(11.5), 0.12);
+  p.passTimer = 0.14;
+  p.kick = 1;
+  Audio.kick(0.45);
+  toast('Knock-on');
 }
 
 /* -------------------------------------------------------------------- AI ---- */
@@ -738,7 +905,8 @@ function bestPassTarget(p) {
 }
 
 function aiShoot(p) {
-  S.stats.shots++;
+  S.stats.shots[p.team.side]++;
+  Audio.kick(0.75);
   const goalX = p.team.dir * PITCH_HALF_L;
   const dist = Math.abs(goalX - p.pos.x);
   // aim at the far corner more often than straight at the keeper
@@ -765,17 +933,28 @@ function updateAI(p, dt) {
 
   if (ball.owner === p) {
     // ---------------- on the ball ----------------
+    const D = CFG.diff;
     const goalX = dir * PITCH_HALF_L;
     const distGoal = Math.abs(goalX - p.pos.x);
     const nearestOpp = nearestPlayer(oppTeam, p.pos);
     const pressure = nearestOpp ? Math.hypot(nearestOpp.pos.x - p.pos.x, nearestOpp.pos.z - p.pos.z) : 99;
 
-    if (p.shootTimer <= 0 && Math.abs(p.pos.z) < 24 && distGoal < 30 && Math.random() < dt * 3.2) {
-      aiShoot(p); return;
-    }
-    if (p.passTimer <= 0 && pressure < 3.4 && Math.random() < dt * 5) {
-      const mate = bestPassTarget(p);
-      if (mate) { passTo(p, mate); return; }
+    // one decision every reaction window, so better levels think faster
+    p.think = (p.think || 0) - dt;
+    if (p.think <= 0) {
+      p.think = D.aiReaction * (0.7 + Math.random() * 0.8);
+      const inRange = distGoal < 27 && Math.abs(p.pos.z) < 20;
+      const shootUrge = inRange ? 0.45 + (1 - distGoal / 27) * 0.45 + (pressure < 2.5 ? 0.15 : 0) : 0;
+      if (p.shootTimer <= 0 && inRange && Math.random() < shootUrge) { aiShoot(p); return; }
+      if (p.passTimer <= 0 && (pressure < 4.5 || Math.random() < 0.22)) {
+        const mate = bestPassTarget(p);
+        if (mate) {
+          passTo(p, mate, D.aiPass);
+          Audio.kick(0.4);
+          if (Math.random() < 0.3) startOneTwo(p, mate);
+          return;
+        }
+      }
     }
     // dribble at goal, bending away from the closest defender
     target = new THREE.Vector3(goalX, 0, THREE.MathUtils.clamp(p.pos.z * 0.8, -13, 13));
@@ -788,9 +967,15 @@ function updateAI(p, dt) {
     // ---------------- supporting ----------------
     target = aiTargetFor(p);
     speedMul = 0.9;
-    // the closest supporter offers a passing option instead of crowding
-    if (isChaser && Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z) > 6) {
-      target = aiTargetFor(p);
+    const carrier = ball.owner;
+    const marker = carrier ? nearestPlayer(oppTeam, carrier.pos) : null;
+    const carrierSpace = carrier && marker
+      ? Math.hypot(marker.pos.x - carrier.pos.x, marker.pos.z - carrier.pos.z) : 99;
+    // with space ahead, the front three attack the gap behind the defence
+    if (carrierSpace > 5.5 && (p.role === 'ST' || p.role === 'LW' || p.role === 'RW')) {
+      target.x += dir * 7;
+      target.z += Math.sign(p.home.z || 1) * 2.5;
+      speedMul = 1.0;
     }
   } else {
     // ---------------- defending ----------------
@@ -813,7 +998,7 @@ function updateAI(p, dt) {
   const d = to.length();
   if (d > 0.35) {
     to.normalize();
-    const sp = p.speed * speedMul * (d > 5 ? 1 : Math.max(0.35, d / 5));
+    const sp = p.speed * speedMul * CFG.diff.aiSpeed * (d > 5 ? 1 : Math.max(0.35, d / 5));
     steerTo(p, to.x, to.z, sp, dt);
     p.facing.set(to.x, 0, to.z).normalize();
   } else {
@@ -894,7 +1079,8 @@ function updateGK(p, dt) {
       ball.freeTimer = 0.18;
       ball.lastTouch = p;
     }
-    S.stats.saves++;
+    S.stats.saves[p.team.side]++;
+    Audio.save();
     p.dive = null;
   }
 }
@@ -941,6 +1127,7 @@ function stepBall(dt) {
 }
 
 function firstTouch(p) {
+  if (tryOneTwo(p)) return;
   const inc = Math.hypot(ball.vel.x, ball.vel.z);
   const trap = (p === controlled && input.pressHeld);
   if (trap || inc < 7) { giveBall(p); return; }
@@ -979,7 +1166,8 @@ function handlePickups(dt) {
       if (d.isGK) continue;
       if (d.tackleCd > 0) continue;
       const dd = Math.hypot(d.pos.x - ball.pos.x, d.pos.z - ball.pos.z);
-      if (dd < 0.58 && S.possessionLock <= 0 && Math.random() < dt * 0.75) {
+      const faceOk = ((ball.pos.x - d.pos.x) * d.facing.x + (ball.pos.z - d.pos.z) * d.facing.z) > 0.1;
+      if (dd < 0.55 && faceOk && S.possessionLock <= 0 && Math.random() < dt * 0.42) {
         ball.owner = d;
         ball.lastTouch = d;
         d.touchTimer = 0.2;
@@ -1111,8 +1299,54 @@ function beginRestart(team, pos, label) {
 /* ------------------------------------------------------------------ camera -- */
 const camState = { pos: new THREE.Vector3(-4, 17.9, 38), look: new THREE.Vector3(0, 6.5, 0), fov: 34 };
 
+// slow sweep over the pitch behind the title screen
+let menuOrbit = true;
+let orbitT = 0;
+function orbitCam(dt) {
+  orbitT += dt * 0.075;
+  const r = 74;
+  const x = Math.cos(orbitT) * r;
+  const z = Math.sin(orbitT) * r * 0.62;
+  camState.pos.lerp(new THREE.Vector3(x, 21 + Math.sin(orbitT * 1.7) * 2.5, z), Math.min(1, dt * 1.4));
+  camState.look.lerp(new THREE.Vector3(0, 2.5, 0), Math.min(1, dt * 1.4));
+  camState.fov += (46 - camState.fov) * Math.min(1, dt * 1.5);
+  camera.position.copy(camState.pos);
+  camera.lookAt(camState.look);
+  if (Math.abs(camera.fov - camState.fov) > 0.01) {
+    camera.fov = camState.fov;
+    camera.updateProjectionMatrix();
+  }
+}
+
+function updateReplayCamera(dt) {
+  const rm = replayMode;
+  const prog = Math.min(1, rm.t / Math.max(0.1, rm.dur));
+  const b = ball.pos;
+  let target, look;
+  if (prog < 0.52) {
+    const side = Math.sign(b.z) || 1;
+    target = new THREE.Vector3(b.x - 8, 3.2, b.z + side * 14);
+    look = new THREE.Vector3(b.x + 3, 1.0, b.z);
+  } else {
+    const gx = (Math.sign(b.x) || 1) * PITCH_HALF_L;
+    const sgn = Math.sign(gx);
+    target = new THREE.Vector3(gx - sgn * 12, 6.2, b.z * 0.35 + 8);
+    look = new THREE.Vector3(b.x, 1.1, b.z);
+  }
+  camState.pos.lerp(target, Math.min(1, dt * 3.0));
+  camState.look.lerp(look, Math.min(1, dt * 4.0));
+  camState.fov += (42 - camState.fov) * Math.min(1, dt * 2);
+  camera.position.copy(camState.pos);
+  camera.lookAt(camState.look);
+  if (Math.abs(camera.fov - camState.fov) > 0.01) {
+    camera.fov = camState.fov;
+    camera.updateProjectionMatrix();
+  }
+}
+
 function updateCamera(dt) {
   if (window.__game && window.__game.freeCam) return;
+  if (menuOrbit) { orbitCam(dt); return; }
   if (goalCamTimer > 0) {
     goalCamTimer -= dt;
     const t = 1 - goalCamTimer / 3.4;
@@ -1189,9 +1423,32 @@ function updateControlled(dt) {
   if (len > 1) { ix /= len; iy /= len; }
 
   const sprint = keys['shift'] || input.sprintTouch;
+  input.sprint = sprint;
   const hasBall = ball.owner === controlled;
   let base = controlled.speed * (sprint ? 1.42 : 1);
   if (hasBall) base *= input.pressHeld ? 0.66 : 0.92;   // close control slows you down
+
+  // body feint: a hard change of direction on the ball unbalances the man on you
+  controlled.feint = Math.max(0, (controlled.feint || 0) - dt);
+  if (hasBall && len > 0.5) {
+    const nowT = performance.now() / 1000;
+    const prev = controlled.lastInput;
+    if (prev && nowT - prev.t < 0.30) {
+      const dot = ix * prev.x + iy * prev.z;
+      if (dot < -0.25 && controlled.feint <= 0) {
+        controlled.feint = 0.5;
+        controlled.vel.multiplyScalar(0.55);
+        for (const o of (controlled.team === teamA ? teamB : teamA).players) {
+          if (Math.hypot(o.pos.x - controlled.pos.x, o.pos.z - controlled.pos.z) < 2.6) {
+            o.recover = Math.max(o.recover, 0.22);
+          }
+        }
+        toast('Feint');
+      }
+    }
+    controlled.lastInput = { x: ix, z: iy, t: nowT };
+  }
+  if (controlled.feint > 0) base *= 1.12;
 
   const pressing = input.pressHeld && !hasBall;
   if (controlled.recover > 0) {
@@ -1254,7 +1511,8 @@ function tick(dt) {
   } else if (S.phase === 'goal') {
     S.goalTimer -= dt;
     if (S.goalTimer <= 0) {
-      kickoff(lastScorer && lastScorer.team === teamA ? 1 : 0);
+      const conceding = lastScorer && lastScorer.team === teamA ? 1 : 0;
+      playReplay(replay.tail(5.5), 0.62, () => kickoff(conceding));
     }
   } else if (S.phase === 'restart') {
     S.restartTimer -= dt;
@@ -1271,6 +1529,7 @@ function tick(dt) {
   for (const t of teams) t.hasBall = !!(ball.owner && ball.owner.team === t);
 
   if (playing) {
+    if (ball.owner) S.stats.poss[ball.owner.team.side] += dt;
     updateControlled(dt);
     for (const t of teams) for (const p of t.players) updateAI(p, dt);
     for (const t of teams) for (const p of t.players) movePlayer(p, dt);
@@ -1305,6 +1564,7 @@ function tick(dt) {
     p.model.root.rotation.y = cur + diff * Math.min(1, dt * 12);
   }
 
+  replay.update(dt, ball, replayPlayers, S.clock);
   ball.mesh.position.copy(ball.pos);
 }
 
@@ -1316,11 +1576,16 @@ function frame(now) {
   if (dt > 0.25) dt = 0.25;
   acc += dt;
   let guard = 0;
-  while (acc >= FIXED && guard++ < 5) {
-    tick(FIXED);
-    acc -= FIXED;
+  if (replayMode) {
+    updateReplay(dt);
+    updateReplayCamera(dt);
+  } else {
+    while (acc >= FIXED && guard++ < 5) {
+      tick(FIXED);
+      acc -= FIXED;
+    }
+    updateCamera(dt);
   }
-  updateCamera(dt);
   updateCursors(dt);
   updateHUD();
   drawRadar();
@@ -1334,23 +1599,93 @@ window.addEventListener('resize', () => {
 });
 
 /* ------------------------------------------------------------------ start --- */
-el.play.addEventListener('click', () => {
-  startMatch();
+let matchLive = false;
+
+function applyUserSettings(s) {
+  Audio.setMuted(!s.sound);
+  Audio.setCrowdVolume(s.crowd / 100);
+  if (Audio.sfxBus) Audio.sfxBus.gain.value = s.sfx / 100;
+  input.assist = s.assist;
+  const chip = document.getElementById('assistChip');
+  if (chip) {
+    chip.textContent = s.assist === 'assist' ? 'Assist' : 'Manual';
+    chip.classList.toggle('manual', s.assist !== 'assist');
+  }
+}
+
+const front = createFrontEnd({
+  onStart: (cfg) => beginMatch(cfg),
+  onResume: () => { S.paused = false; },
+  onReplay: () => { playReplay(replay.tail(8), 1, () => { S.paused = false; }); },
+  onRestart: () => beginMatch(null),
+  onAgain: () => beginMatch(null),
+  onMenu: () => goMenu(),
+  onSettings: (s) => applyUserSettings(s),
+  onUiSound: (k) => Audio.ui(k)
 });
-el.loading.textContent = 'ready';
+
+function beginMatch(cfg) {
+  menuOrbit = false;
+  matchLive = true;
+  startMatch(cfg);
+  applyUserSettings(front.settings);
+}
+
+function goMenu() {
+  matchLive = false;
+  menuOrbit = true;
+  S.paused = true;
+  S.phase = 'menu';
+  el.hud.classList.remove('on');
+  document.body.classList.remove('cine');
+  if (replayMode) {
+    replayMode = null;
+    el.replayTag.classList.remove('on');
+  }
+  front.showFront();
+}
+
+function openPause() {
+  if (!matchLive || replayMode) return;
+  if (front.screen === 'panelPause') return;
+  S.paused = true;
+  const minute = Math.max(1, Math.min(90, Math.round(S.clock / 60) + (S.half === 2 ? 45 : 0)));
+  front.showPause({
+    home: CFG.home.name, away: CFG.away.name,
+    score: `${teamA.score}–${teamB.score}`, minute
+  });
+}
+
+if (el.pauseBtn) el.pauseBtn.addEventListener('click', openPause);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+    if (front.screen === 'panelPause') { front.hide(); S.paused = false; }
+    else openPause();
+  }
+});
+
+applyUserSettings(front.settings);
+front.showFront();
 
 // debug / test hooks
 window.__game = {
-  S, teams, ball, input, scene, camera, renderer, freeCam: false,
-  start: startMatch,
+  S, ball, input, scene, camera, renderer, freeCam: false,
+  start: (cfg) => beginMatch(cfg || CFG),
   shoot: () => { input.charge = 1; input.shootHeld = true; doShoot(); },
   pass: () => doPass(),
   setInput: (x, y) => { input.x = x; input.y = y; },
   get controlled() { return controlled; },
+  get teams() { return teams; },
+  get teamA() { return teamA; },
+  get teamB() { return teamB; },
+  get front() { return front; },
+  get replaying() { return !!replayMode; },
+  get menuOrbit() { return menuOrbit; },
+  audio: Audio,
   forceGoal: () => { ball.pos.set(teamA.dir * (PITCH_HALF_L + 0.5), 1, 0); },
   step: (secs) => { const n = Math.round(secs * 60); for (let i = 0; i < n; i++) tick(1 / 60); },
   debug: {
-    giveBall, releaseBall,
+    giveBall, releaseBall, playReplay,
     setControlled(p) { controlled = p; },
     setPhase(ph) { S.phase = ph; S.restartTimer = 0; },
     playerOf(teamIdx, role) { return teams[teamIdx].players.find((q) => q.role === role && !q.isGK); },

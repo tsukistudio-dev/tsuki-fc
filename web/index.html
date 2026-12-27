@@ -6,6 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#05080d">
 <title>Tsuki FC — Match Night</title>
+<link rel="stylesheet" href="./src/ui.css">
 <style>
   :root{
     --home:#1f7bff;
@@ -171,6 +172,12 @@
 
   <div id="banner"><div id="bannerMain"></div><div id="bannerSub"></div></div>
 
+  <div id="pauseBtn"></div>
+  <div id="replayTag"><span class="dot"></span>Replay</div>
+  <div id="hintBar"></div>
+  <div id="toast"></div>
+  <div id="cine"><i class="t"></i><i class="b"></i></div>
+
   <div id="stickZone"><div id="stickBase"><div id="stickKnob"></div></div></div>
   <div id="buttons">
     <div class="btn" id="btnShoot">Shoot</div>
@@ -181,15 +188,129 @@
   </div>
 </div>
 
-<div id="start">
-  <div class="startCard">
-    <div class="logo">TSUKI FC</div>
-    <div class="logoSub">Match Night</div>
-    <button id="play">Kick off</button>
-    <div class="hint">Move with the stick &nbsp;·&nbsp; Hold Pass or Shoot for power &nbsp;·&nbsp; Hold Tackle to jockey<br>Keyboard: WASD / arrows · J pass (hold = power) · Space shoot · K press / tackle · Shift sprint · C switch · M assist</div>
-    <div id="loading">loading stadium…</div>
+<!-- ============================ front-end ============================ -->
+<div id="front" class="screen on">
+  <div class="brand">
+    <div class="wordmark">TSUKI FC</div>
+    <div class="tagline">Match Night</div>
+    <div class="rule"></div>
   </div>
-  <div class="credit">Tsuki Studio</div>
+  <div id="mainMenu">
+    <button class="mitem" data-act="quick"><span class="k">1</span>Quick Match<span class="sub">Tsuki FC v Northgate</span></button>
+    <button class="mitem" data-act="setup"><span class="k">2</span>Match Setup<span class="sub">Teams · length · level</span></button>
+    <button class="mitem" data-act="settings"><span class="k">3</span>Settings<span class="sub">Sound · assist</span></button>
+    <button class="mitem" data-act="controls"><span class="k">4</span>Controls<span class="sub">Touch &amp; keyboard</span></button>
+  </div>
+  <div class="foot">Tsuki Studio · <span id="buildTag">build</span></div>
+</div>
+
+<div id="panelSetup" class="screen panel">
+  <div class="card">
+    <h2>Match Setup</h2>
+    <p class="lede">Pick the two sides, how long each half runs and how hard the opposition presses.</p>
+    <div class="teams">
+      <div class="teamCol">
+        <div class="lab">Home</div>
+        <div class="teamList" id="listHome"></div>
+      </div>
+      <div class="teamCol">
+        <div class="lab">Away</div>
+        <div class="teamList" id="listAway"></div>
+      </div>
+    </div>
+    <div class="sect" style="margin-top:12px">
+      <div class="lab">Half length</div>
+      <div class="chips" id="chipsLength"></div>
+    </div>
+    <div class="sect">
+      <div class="lab">Difficulty</div>
+      <div class="chips" id="chipsDiff"></div>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" data-act="back">Back</button>
+      <button class="btn primary" data-act="kickoff">Kick Off</button>
+    </div>
+  </div>
+</div>
+
+<div id="panelSettings" class="screen panel">
+  <div class="card">
+    <h2>Settings</h2>
+    <p class="lede">Saved on this device.</p>
+    <div class="row"><div class="nm">Sound</div><div class="ctl"><div class="sw" id="swSound"></div></div></div>
+    <div class="row"><div class="nm">Crowd</div><div class="ctl"><input type="range" id="rngCrowd" min="0" max="100" step="1"></div></div>
+    <div class="row"><div class="nm">Effects</div><div class="ctl"><input type="range" id="rngSfx" min="0" max="100" step="1"></div></div>
+    <div class="row"><div class="nm">Default assist</div><div class="ctl chips" id="chipsAssist"></div></div>
+    <div class="row"><div class="nm">Difficulty</div><div class="ctl chips" id="chipsDiff2"></div></div>
+    <div class="actions">
+      <button class="btn ghost" data-act="back">Back</button>
+    </div>
+  </div>
+</div>
+
+<div id="panelControls" class="screen panel">
+  <div class="card">
+    <h2>Controls</h2>
+    <p class="lede">Touch controls appear in-game; keyboard works on desktop and on the web build.</p>
+    <div class="ctlGrid">
+      <b>Stick / WASD</b><div>Move. On the ball, a quick change of direction is a body feint.</div>
+      <b>Pass (J)</b><div>Tap to pass. Hold to weight it. <b>Hold Sprint + Pass</b> plays a one-two and you run on.</div>
+      <b>Shoot (Space)</b><div>Hold to fill the power bar, release to strike. Aim with the stick.</div>
+      <b>Sprint (Shift)</b><div>Burst of pace. <b>Double-tap</b> on the ball to knock it past the defender.</div>
+      <b>Tackle (K)</b><div>Tap to press and win it. Hold to jockey and stay on your feet.</div>
+      <b>Switch (C)</b><div>Take the nearest player. The white marker shows who you get.</div>
+      <b>Assist (M)</b><div>Toggle assisted or fully manual passing and shooting.</div>
+      <b>Pause</b><div>Top-right button, or Esc.</div>
+    </div>
+    <div class="actions"><button class="btn ghost" data-act="back">Back</button></div>
+  </div>
+</div>
+
+<div id="panelPause" class="screen panel">
+  <div class="card">
+    <h2>Paused</h2>
+    <p class="lede" id="pauseScore"></p>
+    <div id="pauseMenu" style="display:flex;flex-direction:column;gap:6px">
+      <button class="mitem" data-act="resume"><span class="k">1</span>Resume</button>
+      <button class="mitem" data-act="replay"><span class="k">2</span>Instant Replay<span class="sub">last 8 seconds</span></button>
+      <button class="mitem" data-act="settings"><span class="k">3</span>Settings</button>
+      <button class="mitem" data-act="restart"><span class="k">4</span>Restart Match</button>
+      <button class="mitem" data-act="menu"><span class="k">5</span>Main Menu</button>
+    </div>
+  </div>
+</div>
+
+<div id="panelFull" class="screen panel">
+  <div class="card">
+    <h2>Full Time</h2>
+    <p class="lede">Match report</p>
+    <div id="fullTeams"><span id="fullHome">Tsuki FC</span><span id="fullAway">Northgate</span></div>
+    <div id="fullScore">0 – 0</div>
+    <div class="sect" style="margin-top:10px">
+      <div class="statGrid" id="statGrid"></div>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" data-act="menu">Main Menu</button>
+      <button class="btn primary" data-act="again">Play Again</button>
+    </div>
+  </div>
+</div>
+
+<div id="lineup" class="screen panel">
+  <div class="inner">
+    <div class="vs">
+      <div class="side">
+        <div class="bigCrest" id="lineCrestH">TSK</div>
+        <div class="nm" id="lineNameH">Tsuki FC</div>
+      </div>
+      <div class="vsMark">V</div>
+      <div class="side">
+        <div class="bigCrest" id="lineCrestA">NGT</div>
+        <div class="nm" id="lineNameA">Northgate</div>
+      </div>
+    </div>
+    <div class="sub2" id="lineSub">Match Night · Tsuki Stadium</div>
+  </div>
 </div>
 
 <script>if('ontouchstart' in window||navigator.maxTouchPoints>0)document.body.classList.add('touch');</script>
